@@ -1,0 +1,16 @@
+# Remote simulation snapshots and generated analysis products
+input_snapshots/*.h5
+outputs/*
+
+# Keep empty working directories visible in Git
+!input_snapshots/.gitkeep
+!outputs/.gitkeep
+
+# Local Julia and editor state
+.julia/
+.vscode/
+.idea/
+
+# OS files
+.DS_Store
+Thumbs.db
