@@ -2,11 +2,11 @@ include(joinpath(@__DIR__, "standalone_common.jl"))
 
 function usage()
     println("Usage:")
-    println("  julia --project=. scripts/local_slope_diagnosis.jl [mode_csv] [undecomposed_csv]")
+    println("  julia --project=. scripts/local_slope_diagnosis.jl [--config PATH] [mode_csv] [undecomposed_csv]")
     println()
     println("Defaults:")
-    println("  outputs/analysis/mode_spectra_direct_shell.csv")
-    println("  outputs/analysis/undecomposed_spectra_direct_shell.csv")
+    println("  ANALYSIS_OUTPUT/analysis/mode_spectra_direct_shell.csv")
+    println("  ANALYSIS_OUTPUT/analysis/undecomposed_spectra_direct_shell.csv")
 end
 
 if !isempty(ARGS) && ARGS[1] in ["-h", "--help"]
@@ -14,13 +14,14 @@ if !isempty(ARGS) && ARGS[1] in ["-h", "--help"]
     exit(0)
 end
 
-ensure_output_dirs!()
-cfg = load_config()
-paths = list_snapshot_paths()
-isempty(paths) && error("No HDF5 snapshots found in $(input_root())")
+cfg = load_config(option_value(ARGS, "--config", config_path()))
+args = positional_args(ARGS)
+ensure_output_dirs!(cfg)
+paths = list_snapshot_paths(input_root(cfg))
+isempty(paths) && error("No HDF5 snapshots found at $(input_root(cfg))")
 meta = metadata_for_snapshot(read_snapshot(paths[1]), cfg)
-mode_path = length(ARGS) >= 1 ? normpath(ARGS[1]) : joinpath(analysis_root(), "mode_spectra_direct_shell.csv")
-undecomp_path = length(ARGS) >= 2 ? normpath(ARGS[2]) : joinpath(analysis_root(), "undecomposed_spectra_direct_shell.csv")
+mode_path = length(args) >= 1 ? normpath(args[1]) : joinpath(analysis_root(cfg), "mode_spectra_direct_shell.csv")
+undecomp_path = length(args) >= 2 ? normpath(args[2]) : joinpath(analysis_root(cfg), "undecomposed_spectra_direct_shell.csv")
 isfile(mode_path) || error("Run analyze_directional_modes.jl first. Missing: $(mode_path)")
 isfile(undecomp_path) || error("Run analyze_directional_modes.jl first. Missing: $(undecomp_path)")
 
@@ -35,7 +36,7 @@ function table_row(name, k, values)
 end
 
 header = ["curve"; [@sprintf("%.0f-%.0f", a, b) for (a, b) in bands]]
-summary_path = joinpath(analysis_root(), "local_slope_diagnosis.md")
+summary_path = joinpath(analysis_root(cfg), "local_slope_diagnosis.md")
 open(summary_path, "w") do io
     println(io, "# Local slope diagnosis")
     println(io)

@@ -4,11 +4,11 @@ include(joinpath(@__DIR__, "standalone_common.jl"))
 
 function usage()
     println("Usage:")
-    println("  julia --project=. scripts/compare_exported_mode_spectra.jl [export_root] [k_fit_min] [k_fit_max] [k_plot_max]")
+    println("  julia --project=. scripts/compare_exported_mode_spectra.jl [--config PATH] [export_root] [k_fit_min] [k_fit_max] [k_plot_max]")
     println()
     println("Defaults:")
-    println("  export_root outputs/exported_modes")
-    println("  fit and plot ranges from config/analysis.toml")
+    println("  export_root ANALYSIS_OUTPUT/exported_modes")
+    println("  fit and plot ranges from config/config.toml")
 end
 
 if !isempty(ARGS) && ARGS[1] in ["-h", "--help"]
@@ -16,16 +16,17 @@ if !isempty(ARGS) && ARGS[1] in ["-h", "--help"]
     exit(0)
 end
 
-ensure_output_dirs!()
-cfg = load_config()
-paths = list_snapshot_paths()
-isempty(paths) && error("No source HDF5 snapshots found in $(input_root())")
+cfg = load_config(option_value(ARGS, "--config", config_path()))
+args = positional_args(ARGS)
+ensure_output_dirs!(cfg)
+paths = list_snapshot_paths(input_root(cfg))
+isempty(paths) && error("No source HDF5 snapshots found at $(input_root(cfg))")
 meta = metadata_for_snapshot(read_snapshot(paths[1]), cfg)
-root = abspath(normpath(length(ARGS) >= 1 ? ARGS[1] : export_root()))
-k_fit_min = length(ARGS) >= 2 ? parse(Float64, ARGS[2]) : cfg.k_fit_min
-k_fit_max = length(ARGS) >= 3 ? parse(Float64, ARGS[3]) : cfg.k_fit_max
-k_plot_max = length(ARGS) >= 4 ? parse(Float64, ARGS[4]) : cfg.k_plot_max
-reference_csv = joinpath(analysis_root(), "mode_spectra_direct_shell.csv")
+root = abspath(normpath(length(args) >= 1 ? args[1] : export_root(cfg)))
+k_fit_min = length(args) >= 2 ? parse(Float64, args[2]) : cfg.k_fit_min
+k_fit_max = length(args) >= 3 ? parse(Float64, args[3]) : cfg.k_fit_max
+k_plot_max = length(args) >= 4 ? parse(Float64, args[4]) : cfg.k_plot_max
+reference_csv = joinpath(analysis_root(cfg), "mode_spectra_direct_shell.csv")
 isfile(reference_csv) || error("Run analyze_directional_modes.jl first. Reference CSV not found: $(reference_csv)")
 isdir(root) || error("Export root not found: $(root)")
 
@@ -102,8 +103,8 @@ reference.k == k || error("Reference k-grid does not match exported k-grid")
 compare_kmax = min(k_plot_max, component_kmax(meta.nx, meta.L) * 2 / 3)
 comparison = Dict(sym => compare_stats(k, avg[sym], reference.spectra[sym]; kmax = compare_kmax) for sym in MODE_FIELDS)
 
-csv_path = write_dict_spectra_csv(joinpath(analysis_root(), "exported_mode_spectra_direct_shell.csv"), k, avg)
-figure_path = joinpath(figure_root(), "exported_mode_spectra_compare.png")
+csv_path = write_dict_spectra_csv(joinpath(analysis_root(cfg), "exported_mode_spectra_direct_shell.csv"), k, avg)
+figure_path = joinpath(figure_root(cfg), "exported_mode_spectra_compare.png")
 fig, axes = subplots(1, 3, figsize = (15.2, 4.6), constrained_layout = true)
 panels = [
     ("Alfven", [:v_alfven, :b_alfven]),
@@ -130,7 +131,7 @@ fig.suptitle("Exported real-space mode fields vs direct Fourier projection", fon
 savefig(figure_path, dpi = 180)
 close(fig)
 
-summary_path = joinpath(analysis_root(), "exported_mode_spectra_compare_summary.md")
+summary_path = joinpath(analysis_root(cfg), "exported_mode_spectra_compare_summary.md")
 open(summary_path, "w") do io
     println(io, "# Exported mode-spectrum validation")
     println(io)

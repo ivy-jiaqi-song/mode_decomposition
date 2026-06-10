@@ -4,11 +4,11 @@ include(joinpath(@__DIR__, "standalone_common.jl"))
 
 function usage()
     println("Usage:")
-    println("  julia --project=. scripts/analyze_directional_modes.jl [t_start] [k_fit_min] [k_fit_max] [k_plot_max]")
+    println("  julia --project=. scripts/analyze_directional_modes.jl [--config PATH] [t_start] [k_fit_min] [k_fit_max] [k_plot_max]")
     println()
-    println("Reads:    input_snapshots/*.h5")
-    println("Writes:   outputs/analysis/*.csv")
-    println("          outputs/figures/*.png")
+    println("Reads:    configured HDF5 file or directory")
+    println("Writes:   ANALYSIS_OUTPUT/analysis/*.csv")
+    println("          ANALYSIS_OUTPUT/figures/*.png")
 end
 
 if !isempty(ARGS) && ARGS[1] in ["-h", "--help"]
@@ -16,20 +16,26 @@ if !isempty(ARGS) && ARGS[1] in ["-h", "--help"]
     exit(0)
 end
 
-ensure_output_dirs!()
-cfg = load_config()
-paths = list_snapshot_paths()
-isempty(paths) && error("No HDF5 snapshots found in $(input_root())")
+cfg = load_config(option_value(ARGS, "--config", config_path()))
+args = positional_args(ARGS)
+if !cfg.run_analysis
+    println("Analysis disabled by config run.analysis = false")
+    exit(0)
+end
+
+ensure_output_dirs!(cfg)
+paths = list_snapshot_paths(input_root(cfg))
+isempty(paths) && error("No HDF5 snapshots found at $(input_root(cfg))")
 times = snapshot_times(paths)
-t_start = length(ARGS) >= 1 ? parse(Float64, ARGS[1]) : default_analysis_start(times, cfg)
-k_fit_min = length(ARGS) >= 2 ? parse(Float64, ARGS[2]) : cfg.k_fit_min
-k_fit_max = length(ARGS) >= 3 ? parse(Float64, ARGS[3]) : cfg.k_fit_max
+t_start = length(args) >= 1 ? parse(Float64, args[1]) : default_analysis_start(times, cfg)
+k_fit_min = length(args) >= 2 ? parse(Float64, args[2]) : cfg.k_fit_min
+k_fit_max = length(args) >= 3 ? parse(Float64, args[3]) : cfg.k_fit_max
 
 first_snapshot = read_snapshot(paths[1])
 meta = metadata_for_snapshot(first_snapshot, cfg)
 limits = mode_bin_limits(meta)
 component_cutoff = component_kmax(meta.nx, meta.L) * 2 / 3
-k_plot_max = length(ARGS) >= 4 ? parse(Float64, ARGS[4]) : cfg.k_plot_max
+k_plot_max = length(args) >= 4 ? parse(Float64, args[4]) : cfg.k_plot_max
 k_plot_max = min(k_plot_max, component_cutoff)
 
 shell_acc = new_mode_acc(limits.shell)
@@ -68,11 +74,11 @@ kshell = collect(0:limits.shell)
 kperp = collect(0:limits.perp)
 kpar = collect(0:limits.par)
 
-shell_csv = write_dict_spectra_csv(joinpath(analysis_root(), "mode_spectra_direct_shell.csv"), kshell, shell_avg)
-perp_csv = write_dict_spectra_csv(joinpath(analysis_root(), "mode_spectra_kperp.csv"), kperp, perp_avg)
-par_csv = write_dict_spectra_csv(joinpath(analysis_root(), "mode_spectra_kpar.csv"), kpar, par_avg)
-undecomp_csv = write_undecomposed_spectra_csv(joinpath(analysis_root(), "undecomposed_spectra_direct_shell.csv"), kshell, undecomp_avg)
-energy_csv = write_energy_csv(joinpath(analysis_root(), "energy_history.csv"), history)
+shell_csv = write_dict_spectra_csv(joinpath(analysis_root(cfg), "mode_spectra_direct_shell.csv"), kshell, shell_avg)
+perp_csv = write_dict_spectra_csv(joinpath(analysis_root(cfg), "mode_spectra_kperp.csv"), kperp, perp_avg)
+par_csv = write_dict_spectra_csv(joinpath(analysis_root(cfg), "mode_spectra_kpar.csv"), kpar, par_avg)
+undecomp_csv = write_undecomposed_spectra_csv(joinpath(analysis_root(cfg), "undecomposed_spectra_direct_shell.csv"), kshell, undecomp_avg)
+energy_csv = write_energy_csv(joinpath(analysis_root(cfg), "energy_history.csv"), history)
 
 function plot_triplet(path, k, spectra, xcut, title)
     fig, axes = subplots(1, 3, figsize = (14.8, 4.4), constrained_layout = true)
@@ -105,10 +111,10 @@ function plot_triplet(path, k, spectra, xcut, title)
     close(fig)
 end
 
-shell_fig = joinpath(figure_root(), "fig4_upper_mode_spectra_direct.png")
+shell_fig = joinpath(figure_root(cfg), "fig4_upper_mode_spectra_direct.png")
 plot_triplet(shell_fig, kshell, shell_avg, k_plot_max, @sprintf("Direct Fourier mode spectra | N=%d | snapshots t >= %.2f", meta.nx, t_start))
 
-direction_fig = joinpath(figure_root(), "mode_directional_spectra.png")
+direction_fig = joinpath(figure_root(cfg), "mode_directional_spectra.png")
 fig, axes = subplots(2, 3, figsize = (15.0, 8.4), constrained_layout = true)
 rows = [("Perpendicular", kperp, perp_avg), ("Parallel", kpar, par_avg)]
 panels = [
@@ -144,21 +150,22 @@ close(fig)
 
 late_stats = window_energy_stats(history, t_start)
 run_stats = characteristic_times(history, meta; t_start = t_start)
+spacing = spacing_stats(times)
 shell_slopes = Dict(
     sym => something(fit_log_slope(kshell, shell_avg[sym]; kmin = k_fit_min, kmax = k_fit_max), (slope = NaN, r2 = NaN))
     for sym in (:v_alfven, :v_slow, :v_fast)
 )
-summary_path = joinpath(analysis_root(), "directional_mode_summary.md")
+summary_path = joinpath(analysis_root(cfg), "directional_mode_summary.md")
 open(summary_path, "w") do io
     println(io, "# Directional mode-spectrum summary")
     println(io)
-    println(io, "- input directory: `$(input_root())`")
+    println(io, "- input path: `$(input_root(cfg))`")
     println(io, "- analyzed snapshots: `$(join([@sprintf("%.3f", t) for t in selected_times], ", "))`")
     println(io, "- HDF5 datasets: `gas_density`, velocity components, magnetic-field components, and `time`")
     println(io, "- late-time window starts at `t = $(round(t_start, digits = 4))`")
     println(io, "- plot window is clipped to `k <= $(round(k_plot_max, digits = 4))`")
     println(io, "- conservative component-wise 2/3 cutoff: `k <= $(round(component_cutoff, digits = 4))`")
-    println(io, "- snapshot spacing median: `$(round(spacing_stats(times).median, digits = 4))`")
+    println(io, "- snapshot spacing median: `$(spacing === nothing ? "n/a" : string(round(spacing.median, digits = 4)))`")
     println(io, "- late-window fluctuation-energy band: `$(round(late_stats.band, digits = 4))`")
     println(io, "- late-time mean `u_rms`: `$(round(mean(u_rms_vals), digits = 4))`")
     println(io, "- late-time mean `M_s`: `$(round(mean(ms_vals), digits = 4))`")

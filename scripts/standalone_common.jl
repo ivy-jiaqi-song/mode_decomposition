@@ -5,6 +5,10 @@ using Printf
 using Statistics
 using TOML
 
+workspace_root() = normpath(joinpath(@__DIR__, ".."))
+config_path() = joinpath(workspace_root(), "config", "config.toml")
+legacy_config_path() = joinpath(workspace_root(), "config", "analysis.toml")
+
 const MODE_FIELDS = [
     :v_alfven,
     :b_alfven,
@@ -17,6 +21,14 @@ const MODE_FIELDS = [
 ]
 
 Base.@kwdef struct AnalysisConfig
+    input_path::String = joinpath(workspace_root(), "data", "snapshots")
+    output_root::String = joinpath(workspace_root(), "results")
+    run_analysis::Bool = true
+    write_h5::Bool = false
+    device::String = "cpu"
+    export_fluctuation_only::Bool = false
+    export_include_mean_velocity::Bool = false
+    export_float64::Bool = false
     L::Float64 = 2π
     cₛ::Float64 = sqrt(2.0)
     kf::Float64 = 2.0
@@ -83,41 +95,134 @@ ModeSpectrumAccumulator() = ModeSpectrumAccumulator(
     Float64[],
 )
 
-workspace_root() = normpath(joinpath(@__DIR__, ".."))
-input_root() = joinpath(workspace_root(), "input_snapshots")
-outputs_root() = joinpath(workspace_root(), "outputs")
-analysis_root() = joinpath(outputs_root(), "analysis")
-figure_root() = joinpath(outputs_root(), "figures")
-export_root() = joinpath(outputs_root(), "exported_modes")
-config_path() = joinpath(workspace_root(), "config", "analysis.toml")
+input_root(cfg::AnalysisConfig) = cfg.input_path
+input_root() = input_root(load_config())
+outputs_root(cfg::AnalysisConfig) = cfg.output_root
+outputs_root() = outputs_root(load_config())
+analysis_root(cfg::AnalysisConfig) = joinpath(outputs_root(cfg), "analysis")
+analysis_root() = analysis_root(load_config())
+figure_root(cfg::AnalysisConfig) = joinpath(outputs_root(cfg), "figures")
+figure_root() = figure_root(load_config())
+export_root(cfg::AnalysisConfig) = joinpath(outputs_root(cfg), "exported_modes")
+export_root() = export_root(load_config())
 
-function ensure_output_dirs!()
-    mkpath(analysis_root())
-    mkpath(figure_root())
-    mkpath(export_root())
+function ensure_output_dirs!(cfg::AnalysisConfig)
+    mkpath(analysis_root(cfg))
+    mkpath(figure_root(cfg))
+    mkpath(export_root(cfg))
     return nothing
 end
 
+ensure_output_dirs!() = ensure_output_dirs!(load_config())
+
+function config_table(raw, name::String)
+    table = get(raw, name, Dict{String,Any}())
+    table isa AbstractDict || error("Expected `[$(name)]` to be a TOML table")
+    return table
+end
+
+function config_value(raw, section::String, key::String, default; aliases = String[])
+    table = config_table(raw, section)
+    for candidate in (key, aliases...)
+        haskey(table, candidate) && return table[candidate]
+    end
+    for candidate in (key, aliases...)
+        haskey(raw, candidate) && return raw[candidate]
+    end
+    return default
+end
+
+function config_float(raw, section::String, key::String, default; aliases = String[])
+    return Float64(config_value(raw, section, key, default; aliases = aliases))
+end
+
+function config_bool(raw, section::String, key::String, default; aliases = String[])
+    value = config_value(raw, section, key, default; aliases = aliases)
+    value isa Bool && return value
+    if value isa AbstractString
+        lowered = lowercase(strip(value))
+        lowered == "true" && return true
+        lowered == "false" && return false
+    end
+    error("Config value `$(section).$(key)` must be true or false")
+end
+
+function config_string(raw, section::String, key::String, default; aliases = String[])
+    return String(config_value(raw, section, key, default; aliases = aliases))
+end
+
+function resolve_config_path(value; base::String = workspace_root())
+    path = normpath(String(value))
+    return isabspath(path) ? path : normpath(joinpath(base, path))
+end
+
 function load_config(path::String = config_path())
+    if !isfile(path) && path == config_path() && isfile(legacy_config_path())
+        path = legacy_config_path()
+    end
     isfile(path) || error("Analysis config not found: $(path)")
     raw = TOML.parsefile(path)
+    device = lowercase(config_string(raw, "run", "device", "cpu"))
+    device in ("cpu", "gpu") || error("Unsupported config device `$(device)`. Use `cpu` or `gpu`.")
     return AnalysisConfig(;
-        L = Float64(get(raw, "box_size", 2π)),
-        cₛ = Float64(get(raw, "sound_speed", sqrt(2.0))),
-        kf = Float64(get(raw, "forcing_scale", 2.0)),
-        forcing_power = Float64(get(raw, "forcing_power", 8.0e3)),
-        ν = Float64(get(raw, "viscosity", 1.0e-2)),
-        η = Float64(get(raw, "resistivity", 1.0e-2)),
-        t_start_fraction = Float64(get(raw, "late_time_fraction", 0.75)),
-        k_fit_min = Float64(get(raw, "fit_k_min", 4.0)),
-        k_fit_max = Float64(get(raw, "fit_k_max", 20.0)),
-        k_plot_max = Float64(get(raw, "plot_k_max", 40.0)),
+        input_path = resolve_config_path(config_string(raw, "paths", "input", joinpath("data", "snapshots"))),
+        output_root = resolve_config_path(config_string(raw, "paths", "output", "results")),
+        run_analysis = config_bool(raw, "run", "analysis", true; aliases = ["run_analysis"]),
+        write_h5 = config_bool(raw, "run", "h5_output", false; aliases = ["write_h5"]),
+        device = device,
+        export_fluctuation_only = config_bool(raw, "export", "fluctuation_only", false),
+        export_include_mean_velocity = config_bool(raw, "export", "include_mean_velocity", false),
+        export_float64 = config_bool(raw, "export", "float64", false),
+        L = config_float(raw, "physical", "box_size", 2π),
+        cₛ = config_float(raw, "physical", "sound_speed", sqrt(2.0)),
+        kf = config_float(raw, "physical", "forcing_scale", 2.0),
+        forcing_power = config_float(raw, "physical", "forcing_power", 8.0e3),
+        ν = config_float(raw, "physical", "viscosity", 1.0e-2),
+        η = config_float(raw, "physical", "resistivity", 1.0e-2),
+        t_start_fraction = config_float(raw, "analysis", "late_time_fraction", 0.75),
+        k_fit_min = config_float(raw, "analysis", "fit_k_min", 4.0),
+        k_fit_max = config_float(raw, "analysis", "fit_k_max", 20.0),
+        k_plot_max = config_float(raw, "analysis", "plot_k_max", 40.0),
     )
 end
 
+function option_value(args, name, default)
+    idx = findfirst(==(name), args)
+    idx === nothing && return default
+    idx < length(args) || error("Missing value after $(name)")
+    return args[idx + 1]
+end
+
+has_option(args, name) = any(==(name), args)
+
+function positional_args(args; options_with_values = Set(["--config"]), flag_options = Set{String}())
+    out = String[]
+    i = 1
+    while i <= length(args)
+        arg = args[i]
+        if arg in options_with_values
+            i < length(args) || error("Missing value after $(arg)")
+            i += 2
+        elseif arg in flag_options
+            i += 1
+        elseif startswith(arg, "--")
+            error("Unknown option: $(arg)")
+        else
+            push!(out, arg)
+            i += 1
+        end
+    end
+    return out
+end
+
 function list_snapshot_paths(root::String = input_root())
-    isdir(root) || return String[]
-    files = filter(path -> endswith(lowercase(path), ".h5"), readdir(root; join = true))
+    source = abspath(normpath(root))
+    if isfile(source)
+        endswith(lowercase(source), ".h5") || return String[]
+        return [source]
+    end
+    isdir(source) || return String[]
+    files = filter(path -> endswith(lowercase(path), ".h5"), readdir(source; join = true))
     sort!(files)
     return files
 end

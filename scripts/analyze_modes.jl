@@ -4,12 +4,12 @@ include(joinpath(@__DIR__, "standalone_common.jl"))
 
 function usage()
     println("Usage:")
-    println("  julia --project=. scripts/analyze_modes.jl [t_start] [k_fit_min] [k_fit_max]")
+    println("  julia --project=. scripts/analyze_modes.jl [--config PATH] [t_start] [k_fit_min] [k_fit_max]")
     println()
-    println("Reads:    input_snapshots/*.h5")
-    println("Writes:   outputs/analysis/mode_spectra.csv")
-    println("          outputs/analysis/fig4_mode_summary.md")
-    println("          outputs/figures/fig4_upper_mode_spectra.png")
+    println("Reads:    configured HDF5 file or directory")
+    println("Writes:   ANALYSIS_OUTPUT/analysis/mode_spectra.csv")
+    println("          ANALYSIS_OUTPUT/analysis/fig4_mode_summary.md")
+    println("          ANALYSIS_OUTPUT/figures/fig4_upper_mode_spectra.png")
 end
 
 if !isempty(ARGS) && ARGS[1] in ["-h", "--help"]
@@ -17,14 +17,20 @@ if !isempty(ARGS) && ARGS[1] in ["-h", "--help"]
     exit(0)
 end
 
-ensure_output_dirs!()
-cfg = load_config()
-paths = list_snapshot_paths()
-isempty(paths) && error("No HDF5 snapshots found in $(input_root())")
+cfg = load_config(option_value(ARGS, "--config", config_path()))
+args = positional_args(ARGS)
+if !cfg.run_analysis
+    println("Analysis disabled by config run.analysis = false")
+    exit(0)
+end
+
+ensure_output_dirs!(cfg)
+paths = list_snapshot_paths(input_root(cfg))
+isempty(paths) && error("No HDF5 snapshots found at $(input_root(cfg))")
 times = snapshot_times(paths)
-t_start = length(ARGS) >= 1 ? parse(Float64, ARGS[1]) : default_analysis_start(times, cfg)
-k_fit_min = length(ARGS) >= 2 ? parse(Float64, ARGS[2]) : cfg.k_fit_min
-k_fit_max = length(ARGS) >= 3 ? parse(Float64, ARGS[3]) : cfg.k_fit_max
+t_start = length(args) >= 1 ? parse(Float64, args[1]) : default_analysis_start(times, cfg)
+k_fit_min = length(args) >= 2 ? parse(Float64, args[2]) : cfg.k_fit_min
+k_fit_max = length(args) >= 3 ? parse(Float64, args[3]) : cfg.k_fit_max
 
 first_snapshot = read_snapshot(paths[1])
 meta = metadata_for_snapshot(first_snapshot, cfg)
@@ -42,7 +48,7 @@ for path in paths
 end
 
 isempty(selected_times) && error("No snapshots found at or after t = $(t_start)")
-write_energy_csv(joinpath(analysis_root(), "energy_history.csv"), history)
+write_energy_csv(joinpath(analysis_root(cfg), "energy_history.csv"), history)
 avg = averaged_mode_spectra(acc)
 slopes = Dict(
     sym => something(fit_log_slope(avg.k, getproperty(avg, sym); kmin = k_fit_min, kmax = k_fit_max), (slope = NaN, r2 = NaN))
@@ -77,19 +83,19 @@ end
 axes[1].set_ylabel("Raw half-spectrum shell sum")
 axes[1].legend(frameon = false, fontsize = 9)
 fig.suptitle(@sprintf("Cho-Lazarian mode spectra | N=%d | snapshots t >= %.2f", meta.nx, t_start), fontsize = 12)
-figure_path = joinpath(figure_root(), "fig4_upper_mode_spectra.png")
+figure_path = joinpath(figure_root(cfg), "fig4_upper_mode_spectra.png")
 savefig(figure_path, dpi = 180)
 close(fig)
 
-csv_path = joinpath(analysis_root(), "mode_spectra.csv")
+csv_path = joinpath(analysis_root(cfg), "mode_spectra.csv")
 write_mode_spectra_csv(csv_path, avg)
 run_stats = characteristic_times(history, meta; t_start = t_start)
 energy_stats = window_energy_stats(history, t_start)
-summary_path = joinpath(analysis_root(), "fig4_mode_summary.md")
+summary_path = joinpath(analysis_root(cfg), "fig4_mode_summary.md")
 open(summary_path, "w") do io
     println(io, "# Fig. 4 mode-spectrum comparison")
     println(io)
-    println(io, "- input directory: `$(input_root())`")
+    println(io, "- input path: `$(input_root(cfg))`")
     println(io, "- analyzed snapshots: `$(join([@sprintf("%.3f", t) for t in selected_times], ", "))`")
     println(io, "- spectrum convention: raw shell sum on the stored real-FFT half-spectrum")
     println(io, "- late-time `u_rms`: `$(round(run_stats.u_rms, digits = 4))`")
