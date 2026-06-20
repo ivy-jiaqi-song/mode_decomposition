@@ -1,9 +1,14 @@
 # Mode-decomposition tool configuration.
 
 [paths]
-# Can be a single .h5 file or a directory containing .h5 files.
+# Can be a single snapshot file or a directory containing snapshots.
 input = "data/snapshots"
 output = "results"
+
+[input]
+# Use "h5" for the native mode-decomposition input contract, or "athdf" for
+# Athena snapshots that should be converted before analysis.
+format = "h5"
 
 [run]
 analysis = true
@@ -29,3 +34,20 @@ plot_k_max = 40.0
 fluctuation_only = false
 include_mean_velocity = false
 float64 = false
+
+[athena]
+# Used only when input.format = "athdf".
+# metadata: "auto" tries Athena metadata first and falls back to [athena.grid];
+# "required" fails if metadata cannot be inferred; "manual" requires the grid.
+metadata = "auto"
+eos = "isothermal"
+magnetic = true
+gravity = false
+converted_output = "results/converted_h5"
+overwrite = false
+
+[athena.grid]
+# Required only when athena.metadata = "manual", or as a fallback for "auto".
+# nx = 120
+# ny = 120
+# nz = 120

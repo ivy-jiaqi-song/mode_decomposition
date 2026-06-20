@@ -1,10 +1,12 @@
 include(joinpath(@__DIR__, "standalone_common.jl"))
+include(joinpath(@__DIR__, "athena_convert.jl"))
 
 function usage()
     println("Usage:")
     println("  julia --project=. scripts/run_mode_decomposition.jl [--config PATH]")
     println()
     println("Runs the configured mode-decomposition workflow:")
+    println("  input.format = \"athdf\" -> convert Athena snapshots to HDF5 first")
     println("  run.analysis = true    -> analyze_directional_modes.jl")
     println("  run.h5_output = true   -> export_mode_h5.jl")
 end
@@ -23,6 +25,8 @@ if !cfg.run_analysis && !cfg.write_h5
     println("No work enabled. Set run.analysis or run.h5_output to true in $(cfg_path).")
     exit(0)
 end
+
+convert_athena_inputs!(cfg)
 
 function run_script(script_name::String, cfg_path::String)
     script_path = joinpath(@__DIR__, script_name)
