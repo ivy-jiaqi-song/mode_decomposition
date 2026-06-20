@@ -7,6 +7,7 @@ using TOML
 
 workspace_root() = normpath(joinpath(@__DIR__, ".."))
 config_path() = joinpath(workspace_root(), "config", "config.toml")
+local_config_path() = joinpath(workspace_root(), "config", "config.local.toml")
 legacy_config_path() = joinpath(workspace_root(), "config", "analysis.toml")
 
 const MODE_FIELDS = [
@@ -175,6 +176,9 @@ function resolve_config_path(value; base::String = workspace_root())
 end
 
 function load_config(path::String = config_path())
+    if path == config_path() && isfile(local_config_path())
+        path = local_config_path()
+    end
     if !isfile(path) && path == config_path() && isfile(legacy_config_path())
         path = legacy_config_path()
     end

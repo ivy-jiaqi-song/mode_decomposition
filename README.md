@@ -19,8 +19,16 @@ requires `CUDA.jl`.
 
 ## Configure
 
-Edit `config/config.toml` before running. The input can be either a single
-`.h5` file or a directory containing `.h5` files:
+Copy the tracked template to a local config before running:
+
+```bash
+cp config/config.toml config/config.local.toml
+```
+
+Edit `config/config.local.toml` for your machine. The default runner uses this
+local file when it exists, so local path changes do not show up as edits to the
+tracked template. The input can be either a single `.h5` file or a directory
+containing `.h5` files:
 
 ```toml
 [paths]
@@ -36,8 +44,8 @@ h5_output = true
 device = "cpu"
 ```
 
-Relative paths are resolved from the repository root. Generated products and
-local data folders are ignored by Git.
+Relative paths are resolved from the repository root. Generated products, local
+data folders, and `config/config.local.toml` are ignored by Git.
 
 ### Athena `.athdf` Input
 
@@ -88,6 +96,10 @@ Run the config-driven workflow:
 ```bash
 julia --project=. scripts/run_mode_decomposition.jl
 ```
+
+By default, this reads `config/config.local.toml` when present and otherwise
+falls back to `config/config.toml`. You can still pass any explicit config with
+`--config PATH`.
 
 When `input.format = "athdf"`, this script first converts Athena snapshots to
 the configured `athena.converted_output` directory. It then runs
