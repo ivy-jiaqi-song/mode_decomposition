@@ -39,11 +39,11 @@ end
 function attr_string_vector(value)
     value === nothing && return String[]
     if value isa AbstractString
-        return [strip(String(value))]
+        return [String(strip(value))]
     elseif value isa AbstractVector || value isa Tuple
-        return [strip(String(item)) for item in vec(collect(value))]
+        return [String(strip(String(item))) for item in vec(collect(value))]
     end
-    return [strip(String(value))]
+    return [String(strip(String(value)))]
 end
 
 function attr_int_vector(value)
@@ -177,7 +177,7 @@ function variable_names_for_dataset(file, dataset_name::String, nvars::Int)
     return String[]
 end
 
-normalize_var_name(name::String) = lowercase(replace(strip(name), r"[^A-Za-z0-9]" => ""))
+normalize_var_name(name::AbstractString) = lowercase(replace(String(strip(name)), r"[^A-Za-z0-9]" => ""))
 
 function find_variable_index(names, candidates)
     normalized = normalize_var_name.(names)
