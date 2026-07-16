@@ -6,6 +6,7 @@ outputs/
 *.h5
 *.hdf5
 task_*.md
+config/config.local.toml
 
 # Local Julia and editor state
 .julia/

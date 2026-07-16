@@ -7,6 +7,7 @@ using TOML
 
 workspace_root() = normpath(joinpath(@__DIR__, ".."))
 config_path() = joinpath(workspace_root(), "config", "config.toml")
+local_config_path() = joinpath(workspace_root(), "config", "config.local.toml")
 legacy_config_path() = joinpath(workspace_root(), "config", "analysis.toml")
 
 const MODE_FIELDS = [
@@ -23,6 +24,16 @@ const MODE_FIELDS = [
 Base.@kwdef struct AnalysisConfig
     input_path::String = joinpath(workspace_root(), "data", "snapshots")
     output_root::String = joinpath(workspace_root(), "results")
+    input_format::String = "h5"
+    athena_metadata::String = "auto"
+    athena_eos::String = "isothermal"
+    athena_magnetic::Bool = true
+    athena_gravity::Bool = false
+    athena_output_path::String = joinpath(workspace_root(), "results", "converted_h5")
+    athena_nx::Union{Nothing,Int} = nothing
+    athena_ny::Union{Nothing,Int} = nothing
+    athena_nz::Union{Nothing,Int} = nothing
+    athena_overwrite::Bool = false
     run_analysis::Bool = true
     write_h5::Bool = false
     device::String = "cpu"
@@ -95,7 +106,8 @@ ModeSpectrumAccumulator() = ModeSpectrumAccumulator(
     Float64[],
 )
 
-input_root(cfg::AnalysisConfig) = cfg.input_path
+source_input_root(cfg::AnalysisConfig) = cfg.input_path
+input_root(cfg::AnalysisConfig) = cfg.input_format == "athdf" ? cfg.athena_output_path : cfg.input_path
 input_root() = input_root(load_config())
 outputs_root(cfg::AnalysisConfig) = cfg.output_root
 outputs_root() = outputs_root(load_config())
@@ -151,12 +163,22 @@ function config_string(raw, section::String, key::String, default; aliases = Str
     return String(config_value(raw, section, key, default; aliases = aliases))
 end
 
+function optional_config_int(value, label::String)
+    value === nothing && return nothing
+    value isa Integer && return Int(value)
+    value isa AbstractString && return parse(Int, strip(value))
+    error("Config value `$(label)` must be an integer")
+end
+
 function resolve_config_path(value; base::String = workspace_root())
     path = normpath(String(value))
     return isabspath(path) ? path : normpath(joinpath(base, path))
 end
 
 function load_config(path::String = config_path())
+    if path == config_path() && isfile(local_config_path())
+        path = local_config_path()
+    end
     if !isfile(path) && path == config_path() && isfile(legacy_config_path())
         path = legacy_config_path()
     end
@@ -164,9 +186,35 @@ function load_config(path::String = config_path())
     raw = TOML.parsefile(path)
     device = lowercase(config_string(raw, "run", "device", "cpu"))
     device in ("cpu", "gpu") || error("Unsupported config device `$(device)`. Use `cpu` or `gpu`.")
+    input_path = resolve_config_path(config_string(raw, "paths", "input", joinpath("data", "snapshots")))
+    output_root = resolve_config_path(config_string(raw, "paths", "output", "results"))
+    input_format = lowercase(config_string(raw, "input", "format", config_string(raw, "paths", "input_format", "h5"; aliases = ["format"])))
+    input_format == "athena" && (input_format = "athdf")
+    input_format in ("h5", "athdf") || error("Unsupported input format `$(input_format)`. Use `h5` or `athdf`.")
+
+    athena_metadata = lowercase(config_string(raw, "athena", "metadata", "auto"))
+    athena_metadata in ("auto", "required", "manual") ||
+        error("Unsupported athena.metadata `$(athena_metadata)`. Use `auto`, `required`, or `manual`.")
+    athena_eos = lowercase(config_string(raw, "athena", "eos", "isothermal"))
+    athena_eos in ("auto", "isothermal", "adiabatic") ||
+        error("Unsupported athena.eos `$(athena_eos)`. Use `auto`, `isothermal`, or `adiabatic`.")
+    athena_table = config_table(raw, "athena")
+    athena_grid = get(athena_table, "grid", Dict{String,Any}())
+    athena_grid isa AbstractDict || error("Expected `[athena.grid]` to be a TOML table")
+
     return AnalysisConfig(;
-        input_path = resolve_config_path(config_string(raw, "paths", "input", joinpath("data", "snapshots"))),
-        output_root = resolve_config_path(config_string(raw, "paths", "output", "results")),
+        input_path = input_path,
+        output_root = output_root,
+        input_format = input_format,
+        athena_metadata = athena_metadata,
+        athena_eos = athena_eos,
+        athena_magnetic = config_bool(raw, "athena", "magnetic", true),
+        athena_gravity = config_bool(raw, "athena", "gravity", false),
+        athena_output_path = resolve_config_path(config_string(raw, "athena", "converted_output", joinpath(output_root, "converted_h5"); aliases = ["output", "h5_output"])),
+        athena_nx = optional_config_int(get(athena_grid, "nx", nothing), "athena.grid.nx"),
+        athena_ny = optional_config_int(get(athena_grid, "ny", nothing), "athena.grid.ny"),
+        athena_nz = optional_config_int(get(athena_grid, "nz", nothing), "athena.grid.nz"),
+        athena_overwrite = config_bool(raw, "athena", "overwrite", false),
         run_analysis = config_bool(raw, "run", "analysis", true; aliases = ["run_analysis"]),
         write_h5 = config_bool(raw, "run", "h5_output", false; aliases = ["write_h5"]),
         device = device,
